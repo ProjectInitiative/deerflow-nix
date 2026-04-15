@@ -1,0 +1,27 @@
+# Nix
+result
+result-*
+.direnv/
+.envrc
+
+# Dependencies
+vendor/
+.vendor/
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+.python-version
+.uv/
+
+# Environment
+.env
+.env.local
+
+# IDE
+.vscode/
+.idea/
+
+# Checkpoints
+*.db
+*.db-journal
