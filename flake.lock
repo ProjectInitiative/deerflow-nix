@@ -20,17 +20,51 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1775710090,
-        "narHash": "sha256-ar3rofg+awPB8QXDaFJhJ2jJhu+KqN/PRCXeyuXR76E=",
-        "owner": "nixos",
+        "lastModified": 1777578337,
+        "narHash": "sha256-Ad49moKWeXtKBJNy2ebiTQUEgdLyvGmTeykAQ9xM+Z4=",
+        "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "4c1018dae018162ec878d42fec712642d214fdfa",
+        "rev": "15f4ee454b1dce334612fa6843b3e05cf546efab",
         "type": "github"
       },
       "original": {
-        "owner": "nixos",
+        "owner": "NixOS",
         "ref": "nixos-unstable",
         "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_2": {
+      "locked": {
+        "lastModified": 1777578337,
+        "narHash": "sha256-Ad49moKWeXtKBJNy2ebiTQUEgdLyvGmTeykAQ9xM+Z4=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "15f4ee454b1dce334612fa6843b3e05cf546efab",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "ops-utils": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_2"
+      },
+      "locked": {
+        "lastModified": 1765083658,
+        "narHash": "sha256-VE2uJfefwxdiQESrZjBKQYcr60qEZNBf3j6mlJjtE0c=",
+        "owner": "projectinitiative",
+        "repo": "ops-utils",
+        "rev": "a04ff9b79065183fe4473101883c9a6ee7b36523",
+        "type": "github"
+      },
+      "original": {
+        "owner": "projectinitiative",
+        "repo": "ops-utils",
         "type": "github"
       }
     },
@@ -82,8 +116,10 @@
       "inputs": {
         "flake-utils": "flake-utils",
         "nixpkgs": "nixpkgs",
+        "ops-utils": "ops-utils",
         "pyproject-build-systems": "pyproject-build-systems",
         "pyproject-nix": "pyproject-nix",
+        "upstream-src": "upstream-src",
         "uv2nix": "uv2nix_2"
       }
     },
@@ -99,6 +135,23 @@
       "original": {
         "owner": "nix-systems",
         "repo": "default",
+        "type": "github"
+      }
+    },
+    "upstream-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1777710155,
+        "narHash": "sha256-IXQSgBVDStwnv7nPeD2+6EyXdfLlcv20dWYQAky/ZxM=",
+        "owner": "bytedance",
+        "repo": "deer-flow",
+        "rev": "44ab21fc44981eb2de9e4c0bccd2039c5195715c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "bytedance",
+        "ref": "main",
+        "repo": "deer-flow",
         "type": "github"
       }
     },

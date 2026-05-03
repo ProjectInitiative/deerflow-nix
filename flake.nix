@@ -1,8 +1,8 @@
 {
-  description = "DeerFlow - Super Agent Harness";
+  description = "DeerFlow - Super Agent Harness (Nix wrapper)";
 
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     pyproject-nix = {
       url = "github:pyproject-nix/pyproject.nix";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -18,6 +18,12 @@
       inputs.pyproject-nix.follows = "pyproject-nix";
     };
     flake-utils.url = "github:numtide/flake-utils";
+    ops-utils.url = "github:projectinitiative/ops-utils";
+
+    upstream-src = {
+      url = "github:bytedance/deer-flow/main";
+      flake = false;
+    };
   };
 
   outputs =
@@ -28,121 +34,11 @@
       uv2nix,
       pyproject-build-systems,
       flake-utils,
+      ops-utils,
+      upstream-src,
     }:
     let
-      # Define the NixOS module outside the eachDefaultSystem
-      nixosModule =
-        {
-          config,
-          lib,
-          pkgs,
-          ...
-        }:
-        let
-          cfg = config.services.deerflow;
-        in
-        {
-          options.services.deerflow = {
-            enable = lib.mkEnableOption "DeerFlow services";
-
-            backend = {
-              enable = lib.mkOption {
-                type = lib.types.bool;
-                default = true;
-                description = "Enable DeerFlow backend (gateway).";
-              };
-              package = lib.mkOption {
-                type = lib.types.package;
-                description = "The DeerFlow backend package to use.";
-              };
-              port = lib.mkOption {
-                type = lib.types.port;
-                default = 8001;
-                description = "Port for the backend gateway.";
-              };
-              configPath = lib.mkOption {
-                type = lib.types.path;
-                description = "Path to the config.yaml file.";
-              };
-              environmentFile = lib.mkOption {
-                type = lib.types.nullOr lib.types.path;
-                default = null;
-                description = "Environment file containing secrets (API keys, etc).";
-              };
-            };
-
-            frontend = {
-              enable = lib.mkOption {
-                type = lib.types.bool;
-                default = true;
-                description = "Enable DeerFlow frontend.";
-              };
-              package = lib.mkOption {
-                type = lib.types.package;
-                description = "The DeerFlow frontend package to use.";
-              };
-              port = lib.mkOption {
-                type = lib.types.port;
-                default = 3000;
-                description = "Port for the frontend.";
-              };
-              backendUrl = lib.mkOption {
-                type = lib.types.str;
-                default = "http://localhost:8001";
-                description = "URL of the backend gateway.";
-              };
-              environmentFile = lib.mkOption {
-                type = lib.types.nullOr lib.types.path;
-                default = null;
-                description = "Environment file containing secrets (BETTER_AUTH_SECRET, etc).";
-              };
-            };
-          };
-
-          config = lib.mkIf cfg.enable {
-            systemd.services.deerflow-backend = lib.mkIf cfg.backend.enable {
-              description = "DeerFlow Backend Gateway";
-              after = [ "network.target" ];
-              wantedBy = [ "multi-user.target" ];
-              serviceConfig = {
-                ExecStart = "${cfg.backend.package}/bin/deer-flow-gateway --host 0.0.0.0 --port ${toString cfg.backend.port}";
-                Environment = [
-                  "DEER_FLOW_CONFIG_PATH=${cfg.backend.configPath}"
-                ];
-                EnvironmentFile = lib.mkOptional (cfg.backend.environmentFile != null) cfg.backend.environmentFile;
-                Restart = "always";
-                User = "deerflow";
-                Group = "deerflow";
-                StateDirectory = "deerflow";
-                WorkingDirectory = "/var/lib/deerflow";
-              };
-            };
-
-            systemd.services.deerflow-frontend = lib.mkIf cfg.frontend.enable {
-              description = "DeerFlow Frontend";
-              after = [ "network.target" "deerflow-backend.service" ];
-              wantedBy = [ "multi-user.target" ];
-              serviceConfig = {
-                ExecStart = "${cfg.frontend.package}/bin/deerflow-frontend";
-                Environment = [
-                  "PORT=${toString cfg.frontend.port}"
-                  "NEXT_PUBLIC_GATEWAY_URL=${cfg.frontend.backendUrl}"
-                ];
-                EnvironmentFile = lib.mkOptional (cfg.frontend.environmentFile != null) cfg.frontend.environmentFile;
-                Restart = "always";
-                User = "deerflow";
-                Group = "deerflow";
-              };
-            };
-
-            users.users.deerflow = {
-              isSystemUser = true;
-              group = "deerflow";
-              description = "DeerFlow service user";
-            };
-            users.groups.deerflow = { };
-          };
-        };
+      nixosModule = import ./nix/nixos-module.nix;
     in
     flake-utils.lib.eachDefaultSystem (
       system:
@@ -153,12 +49,12 @@
         };
         lib = pkgs.lib;
 
-        src = ./vendor/deer-flow;
+        src = upstream-src;
 
         # --- Backend (Python) ---
-        
+
         workspaceRoot = src + "/backend";
-        
+
         workspace = uv2nix.lib.workspace.loadWorkspace {
           inherit workspaceRoot;
         };
@@ -167,14 +63,15 @@
 
         overlay = lib.composeManyExtensions [
           pyproject-build-systems.overlays.default
-          
-          # Provide hooks from pyproject-nix
-          (final: prev: 
+
+          (
+            final: prev:
             let
               pyproject-pkgs = pkgs.callPackage pyproject-nix.build.packages {
                 python = final.python;
               };
-            in {
+            in
+            {
               inherit (pyproject-pkgs)
                 pyprojectConfigureHook
                 pyprojectBuildHook
@@ -192,19 +89,17 @@
             }
           )
 
-          # Generate Nix packages for all dependencies in uv.lock
           (workspace.mkPyprojectOverlay {
             sourcePreference = "wheel";
           })
-          
-          # Fix setuptools discovery issue and other overrides
+
           (final: prev: {
             deer-flow = prev.deer-flow.overrideAttrs (old: {
               postPatch = (old.postPatch or "") + ''
-                cat <<EOF >> pyproject.toml
-[tool.setuptools.packages.find]
-include = ["app*"]
-EOF
+                      cat <<EOF >> pyproject.toml
+                [tool.setuptools.packages.find]
+                include = ["app*"]
+                EOF
               '';
 
               nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.makeWrapper ];
@@ -219,17 +114,16 @@ EOF
           })
         ];
 
-        # Create the Python set using pyproject-nix.build.packages
-        pythonSet = (pkgs.callPackage pyproject-nix.build.packages {
-          inherit python;
-        }).overrideScope overlay;
+        pythonSet =
+          (pkgs.callPackage pyproject-nix.build.packages {
+            inherit python;
+          }).overrideScope
+            overlay;
 
-        # Metadata for rendering
         project = pyproject-nix.lib.project.loadUVPyproject {
           projectRoot = workspaceRoot;
         };
 
-        # Development environment
         pythonEnv = pythonSet.python.withPackages (ps: [
           pythonSet.deer-flow
           pythonSet.deerflow-harness
@@ -238,7 +132,7 @@ EOF
         ]);
 
         # --- Frontend (Node) ---
-        
+
         deerflowFrontend = pkgs.stdenv.mkDerivation (finalAttrs: {
           pname = "deerflow-frontend";
           version = "0.1.0";
@@ -252,38 +146,198 @@ EOF
 
           pnpmDeps = pkgs.fetchPnpmDeps {
             inherit (finalAttrs) pname version src;
-            hash = "sha256-jSJPMzU2vfdrvKk8N4cfLC/P/1hOkmwkVjedTK6w+v4=";
+            hash = "sha256-gblEyN4CpN5cJQfxMRPkojHV6gz6XwKr8DP0/nczqYg=";
             fetcherVersion = 3;
           };
 
           postPatch = ''
-            # Remove packageManager field to avoid pnpm trying to download itself
             ${pkgs.jq}/bin/jq 'del(.packageManager)' package.json > package.json.tmp
             mv package.json.tmp package.json
           '';
 
           buildPhase = ''
             export HOME=$TMPDIR
-            # Set dummy environment variables for Next.js build
             export BETTER_AUTH_SECRET=dummy_secret
             export NEXT_PUBLIC_APP_URL=http://localhost:3000
             pnpm build
           '';
 
           installPhase = ''
-            mkdir -p $out/share/deerflow-frontend
-            cp -r .next $out/share/deerflow-frontend/
-            cp -r public $out/share/deerflow-frontend/
-            cp package.json $out/share/deerflow-frontend/
-            
-            mkdir -p $out/bin
-            cat <<EOF > $out/bin/deerflow-frontend
-#!/bin/sh
-exec ${pkgs.nodejs_22}/bin/node $out/share/deerflow-frontend/.next/standalone/server.js
-EOF
-            chmod +x $out/bin/deerflow-frontend
+              mkdir -p $out/share/deerflow-frontend
+              cp -r .next $out/share/deerflow-frontend/
+              cp -r public $out/share/deerflow-frontend/
+              cp package.json $out/share/deerflow-frontend/
+
+              mkdir -p $out/bin
+              cat <<EOF > $out/bin/deerflow-frontend
+            #!/bin/sh
+            exec ${pkgs.nodejs_22}/bin/node $out/share/deerflow-frontend/.next/standalone/server.js
+            EOF
+              chmod +x $out/bin/deerflow-frontend
           '';
         });
+
+        # --- Dev helper scripts (wrapper project pattern) ---
+
+        setupLocalSource = pkgs.writeShellScriptBin "setup-local-source" ''
+          echo "Setting up local source in .direnv/vendor..."
+          mkdir -p .direnv/vendor
+          if [ -d ".direnv/vendor/upstream" ]; then
+            echo "Removing existing source..."
+            rm -rf .direnv/vendor/upstream
+          fi
+          echo "Copying from Nix store..."
+          cp -r ${upstream-src} .direnv/vendor/upstream
+          chmod -R +w .direnv/vendor/upstream
+          echo "Done. Source is in .direnv/vendor/upstream"
+          echo "You can now edit and rebuild with: nix build"
+        '';
+
+        # --- ops-utils: build/push utilities ---
+
+        ops = ops-utils.lib.mkUtils { inherit pkgs; };
+        opsApps = ops-utils.lib.mkApps { inherit pkgs; } ops;
+
+        # --- Provisioner (Python FastAPI for K8s sandbox management) ---
+
+        deerflowProvisioner = pkgs.stdenv.mkDerivation {
+          pname = "deerflow-provisioner";
+          version = "0.1.0";
+          src = src + "/docker/provisioner";
+
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+
+          installPhase = ''
+            mkdir -p $out/bin $out/lib/python3.12/site-packages
+            cp app.py $out/lib/python3.12/site-packages/
+
+            makeWrapper ${
+              pkgs.python312.withPackages (ps: [
+                ps.fastapi
+                ps.uvicorn
+                ps.kubernetes
+                ps.pydantic
+                ps.httpx
+              ])
+            }/bin/python $out/bin/deerflow-provisioner \
+              --add-flags "-m uvicorn app:app" \
+              --add-flags "--host 0.0.0.0 --port 8002" \
+              --prefix PYTHONPATH : "$out/lib/python3.12/site-packages"
+          '';
+        };
+
+        # --- OCI container images ---
+
+        gatewayImage = pkgs.dockerTools.buildImage {
+          name = "deerflow-gateway";
+          tag = "latest";
+
+          copyToRoot = pkgs.buildEnv {
+            name = "image-root";
+            paths = [
+              pythonSet.deer-flow
+              pkgs.cacert
+            ];
+            pathsToLink = [
+              "/bin"
+              "/lib"
+            ];
+          };
+
+          config = {
+            Cmd = [ "${pythonSet.deer-flow}/bin/deer-flow-gateway" ];
+            Env = [
+              "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+            ];
+          };
+        };
+
+        frontendImage = pkgs.dockerTools.buildImage {
+          name = "deerflow-frontend";
+          tag = "latest";
+
+          copyToRoot = pkgs.buildEnv {
+            name = "image-root";
+            paths = [
+              deerflowFrontend
+              pkgs.cacert
+            ];
+            pathsToLink = [
+              "/bin"
+              "/lib"
+            ];
+          };
+
+          config = {
+            Cmd = [ "${deerflowFrontend}/bin/deerflow-frontend" ];
+            Env = [
+              "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+            ];
+          };
+        };
+
+        provisionerImage = pkgs.dockerTools.buildImage {
+          name = "deerflow-provisioner";
+          tag = "latest";
+
+          copyToRoot = pkgs.buildEnv {
+            name = "image-root";
+            paths = [
+              deerflowProvisioner
+              pkgs.cacert
+            ];
+            pathsToLink = [
+              "/bin"
+              "/lib"
+            ];
+          };
+
+          config = {
+            Cmd = [ "${deerflowProvisioner}/bin/deerflow-provisioner" ];
+            Env = [
+              "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+            ];
+            ExposedPorts = {
+              "8002/tcp" = { };
+            };
+          };
+        };
+
+        agentContainer = pkgs.dockerTools.buildImage {
+          name = "deerflow-agent-nix-env";
+          tag = "latest";
+
+          copyToRoot = pkgs.buildEnv {
+            name = "image-root";
+            paths = with pkgs; [
+              bash
+              coreutils-full
+              gnutar
+              gzip
+              xz
+              git
+              curl
+              cacert
+              gcc
+              binutils
+              gnumake
+              python312
+              uv
+              nix
+            ];
+            pathsToLink = [ "/bin" ];
+          };
+
+          config = {
+            Env = [
+              "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+              "NIX_SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+              "USER=root"
+              "NIX_PATH=nixpkgs=${nixpkgs.outPath}"
+            ];
+            Cmd = [ "/bin/bash" ];
+          };
+        };
 
       in
       {
@@ -300,14 +354,61 @@ EOF
               deerflowFrontend
             ];
           };
+          agent-container = agentContainer;
+          gateway-image = gatewayImage;
+          frontend-image = frontendImage;
+          provisioner-image = provisionerImage;
+          inherit setupLocalSource;
+        }
+        // ops;
+
+        apps = opsApps // {
+          setup-local-source = {
+            type = "app";
+            program = "${setupLocalSource}/bin/setup-local-source";
+          };
+          build-agent-container = {
+            type = "app";
+            program = toString (
+              pkgs.writeShellScript "build-agent-container" ''
+                nix build ".#agent-container" -o result-agent-container
+                docker load < result-agent-container
+                echo "Container loaded. Tag: docker tag deerflow-agent-nix-env:latest <registry>/deerflow-agent-nix-env:latest"
+              ''
+            );
+          };
+          build-images = {
+            type = "app";
+            program = toString (
+              pkgs.writeShellScript "build-images" ''
+                set -e
+                for pkg in gateway-image frontend-image provisioner-image agent-container; do
+                  echo "=== Building $pkg ==="
+                  nix build ".#$pkg" -o "result-$pkg"
+                  docker load < "result-$pkg"
+                  echo ""
+                done
+                echo "=== All containers built and loaded ==="
+              ''
+            );
+          };
         };
 
         devShells.default = pkgs.mkShell {
+          inputsFrom = [
+            pythonSet.deer-flow
+            pythonSet.deerflow-harness
+          ];
           packages = [
-            pythonEnv
             pkgs.uv
             pkgs.nodejs_22
             pkgs.pnpm
+            pkgs.docker
+            pkgs.skopeo
+            pkgs.nixfmt
+            setupLocalSource
+            pythonSet.pytest
+            pythonSet.ruff
           ];
 
           shellHook = ''
@@ -321,15 +422,44 @@ EOF
             echo "  nix build .#frontend  - Build the frontend package"
             echo "  nix build .#harness   - Build the deerflow-harness"
             echo ""
-            echo "NixOS Module available: self.nixosModules.default"
+            echo "Container Images:"
+            echo "  nix build .#gateway-image       - Build gateway OCI image"
+            echo "  nix build .#frontend-image      - Build frontend OCI image"
+            echo "  nix build .#provisioner-image   - Build provisioner OCI image"
+            echo "  nix build .#agent-container     - Build agent sandbox env image"
+            echo "  nix run .#build-image -- .#<pkg> - Build + load any image into Docker"
+            echo "  nix run .#build-agent-container - Build + load agent container"
+            echo "  nix run .#build-images           - Build + load ALL containers"
             echo ""
-            echo "Development Commands:"
-            echo "  (in backend/)  uv run uvicorn app.gateway.app:app --host 0.0.0.0 --port 8001"
-            echo "  (in frontend/) pnpm dev"
+            echo "CI / Registry (ops-utils):"
+            echo "  nix run .#push-multi-arch -- <package> <image-name> <owner> [tag]"
+            echo ""
+            echo "Dev Commands:"
+            echo "  setup-local-source  - Copy upstream source to .direnv/vendor/ for editing"
+            echo ""
+            echo "NixOS Module available: self.nixosModules.default"
             echo "========================================================="
             export UV_PYTHON_PREFERENCE=only-system
           '';
         };
+
+        checks = {
+          formatting =
+            pkgs.runCommand "check-formatting"
+              {
+                nativeBuildInputs = with pkgs; [ nixfmt ];
+                src = ./.;
+              }
+              ''
+                cd $src
+                nixfmt --check *.nix
+                touch $out
+              '';
+          build = pythonSet.deer-flow;
+          tests = pythonSet.deer-flow;
+        };
+
+        formatter = pkgs.nixfmt;
       }
     )
     // {
